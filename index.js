@@ -81,10 +81,25 @@ function getStContext() {
 }
 
 let cachedCsrfToken = '';
+let importedGetRequestHeaders = null;
+async function ensureScriptHeadersFn() {
+  if (importedGetRequestHeaders) return importedGetRequestHeaders;
+  for (const rel of ['../../../../script.js', '../../../script.js', '/script.js']) {
+    try {
+      const mod = await import(rel);
+      if (typeof mod?.getRequestHeaders === 'function') {
+        importedGetRequestHeaders = mod.getRequestHeaders;
+        return importedGetRequestHeaders;
+      }
+    } catch {}
+  }
+  return null;
+}
+
 async function getCsrfToken(forceRefresh = false) {
   if (cachedCsrfToken && !forceRefresh) return cachedCsrfToken;
   try {
-    const res = await fetch('/csrf-token', { credentials: 'same-origin' });
+    const res = await fetch('/csrf-token', { credentials: 'same-origin', cache: 'no-store' });
     if (res.ok) {
       const data = await res.json();
       if (data?.token) {
@@ -99,11 +114,12 @@ async function getCsrfToken(forceRefresh = false) {
 async function getStHeadersAsync(omitContentType = false, forceRefreshCsrf = false) {
   const ctx = getStContext();
   let base = {};
-  if (!forceRefreshCsrf && ctx?.getRequestHeaders) {
+  const fn = ctx?.getRequestHeaders || (await ensureScriptHeadersFn());
+  if (!forceRefreshCsrf && typeof fn === 'function') {
     try {
-      base = { ...ctx.getRequestHeaders({ omitContentType }) };
+      base = { ...fn({ omitContentType }) };
     } catch {
-      base = { ...ctx.getRequestHeaders() };
+      base = { ...fn() };
     }
   }
   const hasCsrf = Object.keys(base).some(k => k.toLowerCase() === 'x-csrf-token' && base[k]);
@@ -137,7 +153,26 @@ async function stPost(path, body = {}) {
       body: JSON.stringify(body),
     });
   }
-  if (!res.ok) throw new Error(`ST ${path} -> ${res.status}`);
+  if (res.status === 403 && window.jQuery?.ajax) {
+    try {
+      return await new Promise((resolve, reject) => {
+        window.jQuery.ajax({
+          url: path,
+          type: 'POST',
+          contentType: 'application/json',
+          data: JSON.stringify(body),
+          success: resolve,
+          error: (xhr) => reject(new Error(`ST(jq) ${path} -> ${xhr.status}: ${String(xhr.responseText || '').slice(0, 80)}`)),
+        });
+      });
+    } catch (jqErr) {
+      throw jqErr;
+    }
+  }
+  if (!res.ok) {
+    const txt = await res.text().catch(() => '');
+    throw new Error(`ST ${path} -> ${res.status}: ${txt.slice(0, 80)}`);
+  }
   const ct = res.headers.get('content-type') || '';
   return ct.includes('application/json') ? res.json() : res.text();
 }
@@ -313,13 +348,18 @@ async function pushAllFromThisDevice(resetPcFirst = false) {
       await hubFetch('/api/sync/bootstrap/reset-pc', { method: 'POST', body: {} });
     }
 
-    const settingsResp = await stPost('/api/settings/get', {});
-    const settingsObj = typeof settingsResp.settings === 'string'
-      ? JSON.parse(settingsResp.settings)
-      : settingsResp.settings;
-    if (settingsObj) {
-      await hubFetch('/api/sync/settings/push', { method: 'POST', body: { settings: settingsObj, force: true } });
-      logMsg('已推送通用配置 settings.json');
+    let settingsObj = null;
+    try {
+      const settingsResp = await stPost('/api/settings/get', {});
+      settingsObj = typeof settingsResp.settings === 'string'
+        ? JSON.parse(settingsResp.settings)
+        : settingsResp.settings;
+      if (settingsObj) {
+        await hubFetch('/api/sync/settings/push', { method: 'POST', body: { settings: settingsObj, force: true } });
+        logMsg('已推送通用配置 settings.json');
+      }
+    } catch (e) {
+      logMsg('通用配置跳过: ' + e.message);
     }
 
     const chars = await stPost('/api/characters/all', {});
@@ -448,7 +488,7 @@ function mountSettingsUi() {
   wrapper.className = 'inline-drawer';
   wrapper.innerHTML = `
     <div class="inline-drawer-toggle inline-drawer-header">
-      <b>TavernSync 跨端同步</b>
+      <b>TavernSync 跨端同步 v1.1.2</b>
       <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
     </div>
     <div class="inline-drawer-content">
