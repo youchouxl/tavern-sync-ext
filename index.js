@@ -145,13 +145,16 @@ async function stPost(path, body = {}) {
     body: JSON.stringify(body),
   });
   if (res.status === 403) {
-    headers = await getStHeadersAsync(false, true);
-    res = await fetch(path, {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers,
-      body: JSON.stringify(body),
-    });
+    const freshToken = await getCsrfToken(true);
+    if (freshToken) {
+      headers = { ...headers, 'X-CSRF-Token': freshToken };
+      res = await fetch(path, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers,
+        body: JSON.stringify(body),
+      });
+    }
   }
   if (res.status === 403 && window.jQuery?.ajax) {
     try {
@@ -362,7 +365,11 @@ async function pushAllFromThisDevice(resetPcFirst = false) {
       logMsg('通用配置跳过: ' + e.message);
     }
 
-    const chars = await stPost('/api/characters/all', {});
+    const ctx = getStContext();
+    let chars = Array.isArray(ctx?.characters) && ctx.characters.length > 0 ? ctx.characters : [];
+    if (chars.length === 0) {
+      chars = await stPost('/api/characters/all', {});
+    }
     logMsg(`共发现 ${chars.length} 个角色，开始同步角色卡与全部对话...`);
     let chatOk = 0;
     for (const c of chars) {
@@ -423,7 +430,11 @@ async function pullAllFromHub() {
     const manifest = await hubFetch('/api/sync/manifest');
     logMsg(`中心清单：${manifest.characters.length} 个角色，${manifest.chats.length} 个对话，${manifest.worlds.length} 份世界书`);
 
-    const localChars = await stPost('/api/characters/all', {});
+    const ctxPull = getStContext();
+    let localChars = Array.isArray(ctxPull?.characters) ? ctxPull.characters : [];
+    if (localChars.length === 0) {
+      try { localChars = await stPost('/api/characters/all', {}); } catch {}
+    }
     const localSet = new Set(localChars.map(c => c.avatar));
     let importedChars = 0;
     for (const c of manifest.characters) {
@@ -488,7 +499,7 @@ function mountSettingsUi() {
   wrapper.className = 'inline-drawer';
   wrapper.innerHTML = `
     <div class="inline-drawer-toggle inline-drawer-header">
-      <b>TavernSync 跨端同步 v1.1.4</b>
+      <b>TavernSync 跨端同步 v1.2.0</b>
       <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
     </div>
     <div class="inline-drawer-content">
@@ -543,21 +554,6 @@ function mountSettingsUi() {
 
   document.getElementById('tvsync-ping')?.addEventListener('click', async () => {
     persistInputs();
-    const ctx = getStContext();
-    const h = ctx?.getRequestHeaders ? ctx.getRequestHeaders() : { 'Content-Type': 'application/json' };
-    const c0 = ctx?.characters?.[0];
-    const probe = async (u, b) => {
-      try {
-        const r = await fetch(u, b ? { method: 'POST', headers: h, body: JSON.stringify(b) } : {});
-        return r.status + '(' + (await r.text()).length + ')';
-      } catch (e) { return 'E:' + e.message; }
-    };
-    const r1 = await probe('/api/extensions/discover', null);
-    const r2 = c0 ? await probe('/api/characters/chats', { avatar_url: c0.avatar }) : 'no-c0';
-    const r3 = c0 ? await probe('/api/chats/get', { avatar_url: c0.avatar, file_name: (c0.chat || '').replace(/\.jsonl$/i, '') }) : 'no-c0';
-    const r4 = c0 ? await probe('/characters/' + encodeURIComponent(c0.avatar), null) : 'no-c0';
-    const r5 = await probe('/api/settings/get', {});
-    logMsg('P: disc=' + r1 + ' chats=' + r2 + ' get=' + r3 + ' img=' + r4 + ' set=' + r5 + ' curChat=' + (ctx?.chat?.length ?? -1) + ' fn=' + (typeof window.fetch));
     await checkHubHealth();
     await flushOfflineQueue();
   });
