@@ -80,18 +80,63 @@ function getStContext() {
   return window.SillyTavern?.getContext?.() || null;
 }
 
-function getStHeaders() {
+let cachedCsrfToken = '';
+async function getCsrfToken(forceRefresh = false) {
+  if (cachedCsrfToken && !forceRefresh) return cachedCsrfToken;
+  try {
+    const res = await fetch('/csrf-token', { credentials: 'same-origin' });
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.token) {
+        cachedCsrfToken = data.token;
+        return cachedCsrfToken;
+      }
+    }
+  } catch {}
+  return '';
+}
+
+async function getStHeadersAsync(omitContentType = false, forceRefreshCsrf = false) {
   const ctx = getStContext();
-  if (ctx?.getRequestHeaders) return ctx.getRequestHeaders();
-  return { 'Content-Type': 'application/json' };
+  let base = {};
+  if (!forceRefreshCsrf && ctx?.getRequestHeaders) {
+    try {
+      base = { ...ctx.getRequestHeaders({ omitContentType }) };
+    } catch {
+      base = { ...ctx.getRequestHeaders() };
+    }
+  }
+  const hasCsrf = Object.keys(base).some(k => k.toLowerCase() === 'x-csrf-token' && base[k]);
+  if (!hasCsrf || forceRefreshCsrf) {
+    const token = await getCsrfToken(forceRefreshCsrf);
+    if (token) base['X-CSRF-Token'] = token;
+  }
+  if (omitContentType) {
+    delete base['Content-Type'];
+    delete base['content-type'];
+  } else if (!base['Content-Type'] && !base['content-type']) {
+    base['Content-Type'] = 'application/json';
+  }
+  return base;
 }
 
 async function stPost(path, body = {}) {
-  const res = await fetch(path, {
+  let headers = await getStHeadersAsync(false, false);
+  let res = await fetch(path, {
     method: 'POST',
-    headers: getStHeaders(),
+    credentials: 'same-origin',
+    headers,
     body: JSON.stringify(body),
   });
+  if (res.status === 403) {
+    headers = await getStHeadersAsync(false, true);
+    res = await fetch(path, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers,
+      body: JSON.stringify(body),
+    });
+  }
   if (!res.ok) throw new Error(`ST ${path} -> ${res.status}`);
   const ct = res.headers.get('content-type') || '';
   return ct.includes('application/json') ? res.json() : res.text();
@@ -351,9 +396,8 @@ async function pullAllFromHub() {
       const fd = new FormData();
       fd.append('avatar', new Blob([arr], { type: 'image/png' }), c.avatarUrl);
       fd.append('file_type', 'png');
-      const headers = { ...getStHeaders() };
-      delete headers['Content-Type'];
-      const impRes = await fetch('/api/characters/import', { method: 'POST', headers, body: fd });
+      const headers = await getStHeadersAsync(true, false);
+      const impRes = await fetch('/api/characters/import', { method: 'POST', credentials: 'same-origin', headers, body: fd });
       if (impRes.ok) importedChars++;
     }
     if (importedChars) logMsg(`已导入新角色卡 ${importedChars} 个`);
