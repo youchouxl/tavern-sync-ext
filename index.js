@@ -488,7 +488,7 @@ function mountSettingsUi() {
   wrapper.className = 'inline-drawer';
   wrapper.innerHTML = `
     <div class="inline-drawer-toggle inline-drawer-header">
-      <b>TavernSync 跨端同步 v1.1.3</b>
+      <b>TavernSync 跨端同步 v1.1.4</b>
       <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
     </div>
     <div class="inline-drawer-content">
@@ -544,13 +544,20 @@ function mountSettingsUi() {
   document.getElementById('tvsync-ping')?.addEventListener('click', async () => {
     persistInputs();
     const ctx = getStContext();
-    const h1 = ctx?.getRequestHeaders ? ctx.getRequestHeaders() : null;
-    let csrfRes = '';
-    try {
-      const r = await fetch('/csrf-token');
-      csrfRes = r.status + ':' + (await r.text()).slice(0, 60);
-    } catch (e) { csrfRes = 'err:' + e.message; }
-    logMsg('DIAG url=' + location.href + ' chars=' + (ctx?.characters?.length ?? -1) + ' h1=' + JSON.stringify(h1) + ' csrf=' + csrfRes);
+    const h = ctx?.getRequestHeaders ? ctx.getRequestHeaders() : { 'Content-Type': 'application/json' };
+    const c0 = ctx?.characters?.[0];
+    const probe = async (u, b) => {
+      try {
+        const r = await fetch(u, b ? { method: 'POST', headers: h, body: JSON.stringify(b) } : {});
+        return r.status + '(' + (await r.text()).length + ')';
+      } catch (e) { return 'E:' + e.message; }
+    };
+    const r1 = await probe('/api/extensions/discover', null);
+    const r2 = c0 ? await probe('/api/characters/chats', { avatar_url: c0.avatar }) : 'no-c0';
+    const r3 = c0 ? await probe('/api/chats/get', { avatar_url: c0.avatar, file_name: (c0.chat || '').replace(/\.jsonl$/i, '') }) : 'no-c0';
+    const r4 = c0 ? await probe('/characters/' + encodeURIComponent(c0.avatar), null) : 'no-c0';
+    const r5 = await probe('/api/settings/get', {});
+    logMsg('P: disc=' + r1 + ' chats=' + r2 + ' get=' + r3 + ' img=' + r4 + ' set=' + r5 + ' curChat=' + (ctx?.chat?.length ?? -1) + ' fn=' + (typeof window.fetch));
     await checkHubHealth();
     await flushOfflineQueue();
   });
