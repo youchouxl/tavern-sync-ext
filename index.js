@@ -488,7 +488,7 @@ function mountSettingsUi() {
   wrapper.className = 'inline-drawer';
   wrapper.innerHTML = `
     <div class="inline-drawer-toggle inline-drawer-header">
-      <b>TavernSync 跨端同步 v1.1.2</b>
+      <b>TavernSync 跨端同步 v1.1.3</b>
       <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
     </div>
     <div class="inline-drawer-content">
@@ -543,6 +543,14 @@ function mountSettingsUi() {
 
   document.getElementById('tvsync-ping')?.addEventListener('click', async () => {
     persistInputs();
+    const ctx = getStContext();
+    const h1 = ctx?.getRequestHeaders ? ctx.getRequestHeaders() : null;
+    let csrfRes = '';
+    try {
+      const r = await fetch('/csrf-token');
+      csrfRes = r.status + ':' + (await r.text()).slice(0, 60);
+    } catch (e) { csrfRes = 'err:' + e.message; }
+    logMsg('DIAG url=' + location.href + ' chars=' + (ctx?.characters?.length ?? -1) + ' h1=' + JSON.stringify(h1) + ' csrf=' + csrfRes);
     await checkHubHealth();
     await flushOfflineQueue();
   });
